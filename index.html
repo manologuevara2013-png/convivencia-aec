@@ -2234,6 +2234,52 @@ function vUsuarios(){
   `;
 }
 
+// Sincronización silenciosa: carga usuarios de Supabase a D.docentes sin alertas
+// Se ejecuta automáticamente al iniciar sesión para que el selector "Docente que registra" funcione
+async function sincronizarDocentesDesdeUsuarios(){
+  if (!sb) return;
+  try {
+    const { data: usuarios, error } = await sb.from('usuarios').select('*').eq('activo', true);
+    if (error || !usuarios) return;
+
+    D.docentes = D.docentes || [];
+    D.titularidades = D.titularidades || [];
+
+    let cambios = false;
+    usuarios.forEach(u => {
+      // No agregar al desarrollador a la lista de docentes
+      if (u.rol === 'desarrollador') return;
+
+      const yaExiste = D.docentes.find(d => d.email === u.email);
+      if (!yaExiste) {
+        const docId = 'doc_' + Date.now() + '_' + Math.random().toString(36).substr(2,5);
+        const rolMostrar = u.grado ? 'Maestra/o ' + u.grado : (u.rol === 'direccion' || u.rol === 'admin' ? 'Dirección' : 'Docente');
+        D.docentes.push({
+          id: docId,
+          nombre: u.nombre || u.email,
+          rol: rolMostrar,
+          email: u.email
+        });
+
+        // Si es titular, asignar titularidad
+        if (u.nivel && u.grado && u.rol === 'docente') {
+          D.titularidades = D.titularidades.filter(t => !(t.nivel === u.nivel && t.grado === u.grado));
+          D.titularidades.push({
+            id: 'tit_' + Date.now() + '_' + Math.random().toString(36).substr(2,5),
+            nivel: u.nivel, grado: u.grado, docenteId: docId
+          });
+        }
+        cambios = true;
+      }
+    });
+
+    if (cambios) {
+      guardar();
+      console.log('✓ Docentes sincronizados desde Supabase');
+    }
+  } catch(e){ console.warn('Sync docentes:', e); }
+}
+
 window.importarDocentesDesdeUsuarios = async function(){
   if (!sb) return alert('Sin conexión');
   try {
@@ -3007,14 +3053,20 @@ async function iniciarApp(){
       modoOnline = true;
       await cargarRolUsuario();
       await cargarDeSupabase();
+
+      // Cargar lista de usuarios desde Supabase y sincronizar a D.docentes
+      // (todos los roles necesitan esto para que el selector "Docente que registra" funcione)
+      await cargarUsuariosSistema();
+      await sincronizarDocentesDesdeUsuarios();
+
       aplicarPermisosRol();
-      // Cargar usuarios y auditoría en segundo plano si es dirección/admin/desarrollador
+
+      // Auditoría solo para dirección/admin/desarrollador
       const rolUA = D.usuarioActual?.rol;
       if (rolUA === 'direccion' || rolUA === 'admin' || rolUA === 'desarrollador') {
-        cargarUsuariosSistema();
         cargarAuditoriaSistema();
       }
-      // ⚡ Suscribirse a cambios en tiempo real de la tabla alumnos
+      // ⚡ Suscribirse a cambios en tiempo real
       suscribirseARealtime();
       render();
     } else {
@@ -3059,7 +3111,7 @@ async function cargarRolUsuario(){
 function aplicarPermisosRol(){
   if (!D.usuarioActual) return;
   const rol = D.usuarioActual.rol;
-  
+
   // DOCENTE: por defecto ve SU grado, pero puede cambiarlo
   if (rol === 'docente') {
     // Solo la PRIMERA vez del login, forzar a su grado
@@ -3074,20 +3126,39 @@ function aplicarPermisosRol(){
       }
       D.usuarioActual.yaInicializado = true;
     }
-    
+
     // Buscar docente en la lista para setear docenteActivo (SIEMPRE él mismo)
-    const doc = (D.docentes || []).find(d => d.email === D.usuarioActual.email);
+    let doc = (D.docentes || []).find(d => d.email === D.usuarioActual.email);
+
+    // Si no está en D.docentes, auto-crear uno con los datos del usuario
+    if (!doc && D.usuarioActual.nombre) {
+      doc = {
+        id: uid(),
+        nombre: D.usuarioActual.nombre,
+        email: D.usuarioActual.email,
+        rol: D.usuarioActual.grado ? ('Maestro/a ' + D.usuarioActual.grado) : 'Docente'
+      };
+      D.docentes = D.docentes || [];
+      D.docentes.push(doc);
+      guardar();
+    }
     if (doc) {
       D.docenteActivo = doc.id;
     }
-    
+
     // Docente NO tiene admin
     D.adminLogged = false;
   }
-  
-  // DIRECCIÓN/ADMIN: acceso total, admin activado
-  if (rol === 'direccion' || rol === 'admin') {
+
+  // DIRECCIÓN/ADMIN/DESARROLLADOR: acceso total, admin activado
+  if (rol === 'direccion' || rol === 'admin' || rol === 'desarrollador') {
     D.adminLogged = true;
+
+    // Si no hay docente activo, intentar auto-asignarse si existe en D.docentes
+    if (!D.docenteActivo && D.usuarioActual.email) {
+      const propio = (D.docentes || []).find(d => d.email === D.usuarioActual.email);
+      if (propio) D.docenteActivo = propio.id;
+    }
   }
 }
 
