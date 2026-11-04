@@ -600,10 +600,11 @@ function render(){
         <div style="color:${colorRol};font-weight:700;text-transform:uppercase">${iconoRol} ${esc(textoRol)}${esc(infoExtra)}</div>
         <div style="font-size:11px">${esc(D.usuarioActual.nombre || D.usuarioActual.email)}</div>
       </div>
-      <button class="btnMin" onclick="cerrarSesionSB()" style="font-size:12px;background:#a34434;color:#fff;border:none;margin-left:8px">Cerrar sesión</button>
+      <button class="btnMin" onclick="volverPlataforma()" style="font-size:12px;background:#1d3a5f;color:#fff;border:none;margin-left:8px" title="Volver al launcher">🏠 Plataforma</button>
+      <button class="btnMin" onclick="cerrarSesionSB()" style="font-size:12px;background:#a34434;color:#fff;border:none;margin-left:4px">Cerrar sesión</button>
     `;
   } else if(D.adminLogged){
-    adminPanel.innerHTML = `<span style="color:#2e5e3f;font-weight:700;font-size:13px">✓ Sesión activa (local)</span><button class="btnMin" onclick="logoutAdmin()" style="font-size:12px;background:#a34434">Salir</button>`;
+    adminPanel.innerHTML = `<span style="color:#2e5e3f;font-weight:700;font-size:13px">✓ Sesión activa (local)</span><button class="btnMin" onclick="volverPlataforma()" style="font-size:12px;background:#1d3a5f;color:#fff;border:none;margin-left:8px" title="Volver al launcher">🏠 Plataforma</button><button class="btnMin" onclick="logoutAdmin()" style="font-size:12px;background:#a34434;margin-left:4px">Salir</button>`;
   } else {
     adminPanel.innerHTML = `<input id="adminPass" type="password" placeholder="Clave de dirección" style="border-color:#c9b06a;background:#fdfcf8;color:#1d3a5f;font-weight:700" onkeydown="if(event.key==='Enter')loginAdmin()"><button class="btnMin" onclick="loginAdmin()" style="font-size:12px">Entrar</button>`;
   }
@@ -1555,6 +1556,10 @@ window.loginAdmin = () => {
 window.logoutAdmin = () => {
   D.adminLogged = false;
   guardar(); render();
+};
+
+window.volverPlataforma = () => {
+  window.location.href = 'https://manologuevara2013-png.github.io/APP-GESTION-INTEGRAL-EDUCATIVA-COLEGIO-JUAN-PABLO-ll/';
 };
 
 window.editarRegistro = async (id) => {
