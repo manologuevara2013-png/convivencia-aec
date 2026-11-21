@@ -346,6 +346,7 @@ async function cargarDeSupabase(){
     await cargarReconocimientosDeSupabase();
     await cargarRangosPeriodosDeSupabase();
     await cargarPeriodosCerradosDeSupabase();
+    await cargarValoracionesCompartidas();
   } catch(e){ console.error('Error carga:', e); }
 }
 
@@ -480,6 +481,100 @@ async function cargarAlumnosDeSupabase(){
 window.refrescarAlumnos = async function(){
   if (!sb) return alert('Sin conexión a Supabase');
   await cargarAlumnosDeSupabase();
+  render();
+};
+
+// ── Valoraciones de convivencia ajustadas a mano ──────────────────────────
+// Se siguen guardando donde siempre: app_state.data.overrides, en la fila del
+// usuario que las cambia. Lo que se agrega es LEERLAS de todos, con la vista
+// valoraciones_convivencia_v, para que Dirección, admin y coordinación vean
+// siempre el mismo valor y no queden ajustes en conflicto sin que nadie lo note.
+// { clave: {valoracion, userId, cuando} }   clave = alumnoId_P#_eje
+let valCompartidas = {};
+
+// Roles habilitados para cambiar una valoración (lo demás es sólo lectura).
+function puedeAjustarValoracion(){
+  const rol = D.usuarioActual && D.usuarioActual.rol;
+  return rol === 'direccion' || rol === 'admin' || rol === 'admin_local'
+      || rol === 'coordinador' || rol === 'desarrollador';
+}
+
+async function cargarValoracionesCompartidas(){
+  valCompartidas = {};
+  if (!sb) return;
+  try {
+    const { data, error } = await sb.from('valoraciones_convivencia_v')
+      .select('user_id, updated_at, alumno_id, periodo_id, aspecto, valoracion');
+    if (error) throw error;
+    (data || []).forEach(f => {
+      const clave = f.alumno_id + '_' + f.periodo_id + '_' + f.aspecto;
+      const ya = valCompartidas[clave];
+      // Ante dos ajustes del mismo eje, vale el guardado más tarde.
+      if (ya && String(ya.cuando || '') > String(f.updated_at || '')) return;
+      valCompartidas[clave] = { valoracion: f.valoracion, userId: f.user_id,
+                                cuando: f.updated_at || '' };
+    });
+    console.log('✓ Valoraciones compartidas: ' + Object.keys(valCompartidas).length);
+  } catch(e){
+    console.log('ℹ Sin vista valoraciones_convivencia_v; se usan sólo los ajustes propios.');
+  }
+}
+
+// Valoración vigente de un eje: el ajuste compartido si existe, si no el propio,
+// y si no la que calcula la fórmula del AEC.
+function valoracionVigente(alumnoId, periodo, eje, sugerida){
+  const clave = alumnoId + '_' + periodo + '_' + eje;
+  const comp = valCompartidas[clave];
+  if (comp && comp.valoracion) {
+    return { valor: comp.valoracion, userId: comp.userId, cuando: comp.cuando,
+             origen: 'compartida' };
+  }
+  const propio = D.overrides[clave];
+  if (propio) {
+    return { valor: propio, userId: (usuarioLog && usuarioLog.id) || '',
+             cuando: '', origen: 'propia' };
+  }
+  return { valor: sugerida, userId: '', cuando: '', origen: 'formula' };
+}
+
+function nombreDeUsuarioConv(uid){
+  if (!uid) return '';
+  if (usuarioLog && String(usuarioLog.id) === String(uid))
+    return (D.usuarioActual && (D.usuarioActual.nombre || D.usuarioActual.email)) || 'vos';
+  const lista = D.usuariosSistema || [];
+  const u = lista.find(x => String(x.id) === String(uid));
+  return u ? (u.nombre || u.email || '') : '';
+}
+
+// Cambiar una valoración. Sólo roles habilitados, y siempre con registro.
+window.ajustarValoracion = async function(alumnoId, eje, sugerida, llamados, nuevo){
+  if (!puedeAjustarValoracion()){
+    alert('Sólo Dirección, Administración o Coordinación pueden cambiar una valoración de convivencia.');
+    render(); return;
+  }
+  const clave = alumnoId + '_' + D.periodo + '_' + eje;
+  const al = (D.alumnos || []).find(a => String(a.id) === String(alumnoId));
+  const previo = valoracionVigente(alumnoId, D.periodo, eje, sugerida).valor;
+  if (nuevo === previo) return;
+
+  // 1) guardar donde siempre: la fila propia de app_state
+  D.overrides[clave] = nuevo;
+  // Reflejarlo ya en lo compartido, para no esperar la próxima recarga
+  valCompartidas[clave] = { valoracion: nuevo,
+                            userId: (usuarioLog && usuarioLog.id) || '',
+                            cuando: new Date().toISOString() };
+  guardar();
+
+  // 2) dejar registro en auditoría
+  const pN = (PERIODOS.find(p => p.id === D.periodo) || {}).nombre || D.periodo;
+  const nombreEje = (ASPECTOS[eje] || {}).nombre || eje;
+  await registrarAuditoria('Ajuste de valoración de convivencia',
+    (al ? al.nombre : alumnoId) + (al && al.grado ? ' (' + al.grado + ')' : '')
+    + ' · ' + pN + ' · ' + nombreEje
+    + ': ' + previo + ' → ' + nuevo
+    + ' · la fórmula daba ' + sugerida + ' con ' + llamados + ' llamado'
+    + (Number(llamados) === 1 ? '' : 's'));
+
   render();
 };
 
@@ -1882,19 +1977,24 @@ window.toggleDetalle = id => { abierto = abierto===id ? null : id; render(); };
 // ── Informe GEI ──
 function vGEI(){
   const pN = PERIODOS.find(p=>p.id===D.periodo).nombre;
+  const editable = puedeAjustarValoracion();
   const cabeceras = Object.values(ASPECTOS).map(a=>`<th>${a.nombre}</th>`).join("");
   const tarjetas = Object.values(ASPECTOS).map(a=>`<div class="panel" style="flex:1 1 220px;margin:0"><b style="color:#1d3a5f">${a.nombre}</b><div style="font-size:13px;color:#5a5346">${a.desc}</div></div>`).join("");
   const filas = alumnosFiltrados().map(al=>{
     const r = resumenAlumno(al.id);
     const celdas = Object.keys(ASPECTOS).map(k=>{
       const info = r.porAspecto[k];
-      const okey = al.id+"_"+D.periodo+"_"+k;
-      const valor = D.overrides[okey] || info.sugerida;
-      const ajustada = D.overrides[okey] && D.overrides[okey]!==info.sugerida;
-      return `<td><select style="border-color:${colorV(valor)};font-weight:600;color:${colorV(valor)}" onchange="D.overrides['${okey}']=this.value;guardar();render()">
-          ${VALORACIONES.map(v=>`<option ${v===valor?"selected":""}>${v}</option>`).join("")}
-        </select>
-        <div style="font-size:12px;color:#5a5346;margin-top:3px">${info.llamados} llamado${info.llamados===1?"":"s"}${info.grave?" · falta grave":info.moderada?" · falta moderada":""}${ajustada?" · ajustada por el docente":""}</div></td>`;
+      const vig = valoracionVigente(al.id, D.periodo, k, info.sugerida);
+      const valor = vig.valor;
+      const ajustada = vig.origen !== 'formula' && valor !== info.sugerida;
+      const quien = ajustada ? nombreDeUsuarioConv(vig.userId) : '';
+      const control = editable
+        ? `<select style="border-color:${colorV(valor)};font-weight:600;color:${colorV(valor)}" onchange="ajustarValoracion('${al.id}','${k}','${info.sugerida}',${info.llamados},this.value)">
+            ${VALORACIONES.map(v=>`<option ${v===valor?"selected":""}>${v}</option>`).join("")}
+          </select>`
+        : `<div style="font-weight:700;color:${colorV(valor)};font-size:15px">${valor}</div>`;
+      return `<td>${control}
+        <div style="font-size:12px;color:#5a5346;margin-top:3px">${info.llamados} llamado${info.llamados===1?"":"s"}${info.grave?" · falta grave":info.moderada?" · falta moderada":""}${ajustada?` · <span style="color:#8a6d2f">✎ ajustada${quien?" por "+esc(quien):""}</span>`:""}</div></td>`;
     }).join("");
     return `<tr><td>${esc(al.nombre)}${r.tramo!=="muybueno"?`<div><span class="badge" style="background:${r.tramo==="regular"?"#a34434":"#8a6d2f"}">${r.llamados} llamados</span></div>`:""}</td>${celdas}</tr>`;
   }).join("");
@@ -2011,7 +2111,7 @@ function vInforme(){
 
   const ejes = Object.keys(ASPECTOS).map(k=>{
     const info = r.porAspecto[k];
-    const valor = D.overrides[okeyBase+"_"+k] || info.sugerida;
+    const valor = valoracionVigente(al.id, D.periodo, k, info.sugerida).valor;
     return `<tr><td><b>${ASPECTOS[k].nombre}</b><div style="font-size:12.5px;color:#5a5346">${ASPECTOS[k].desc}</div></td>
       <td style="text-align:center;font-weight:700;color:${colorV(valor)};font-size:16px">${valor}</td>
       <td style="font-size:13px;color:#5a5346">${info.llamados} llamado${info.llamados===1?"":"s"}${info.grave?" · falta grave":info.moderada?" · falta moderada":""}</td></tr>`;
