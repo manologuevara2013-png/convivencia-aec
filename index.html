@@ -1269,7 +1269,23 @@ function showTab(t){
 // ════════════════════════════════════════════════════════════════════════════
 // CURSADAS TAB
 // ════════════════════════════════════════════════════════════════════════════
-function onGradoChange(){gradoActual=document.getElementById('gGrado').value;guardarTodo();renderCursadas();}
+function onGradoChange(){
+  gradoActual=document.getElementById('gGrado').value;
+  guardarTodo();
+  renderCursadas();
+  // El permiso depende del grado, así que hay que recalcularlo en cada cambio:
+  // una docente puede dar Inglés en 4° y no tener nada en 6°.
+  actualizarBotonNuevaEval();
+}
+
+// Oculta "+ Nueva evaluación" de la cabecera si en el grado que se está mirando
+// el usuario no puede cargar ninguna materia.
+function actualizarBotonNuevaEval(){
+  const btn = document.getElementById('btnNuevaEvalCabecera');
+  if(!btn) return;
+  const puedeAlgo = !esModoLectura() && materiasQuePuedoCargar(gradoActual).length > 0;
+  btn.style.display = puedeAlgo ? '' : 'none';
+}
 function renderPerTabs(){
   document.getElementById('perTabs').innerHTML=PERIODOS.map((p,i)=>`<button class="per-tab${p===periodoActual?' active':''}" onclick="periodoActual='${p}';sv('periodoActual',periodoActual);renderPerTabs();renderCursadas()"><span class="dot dot-${i+1}"></span>${p}</button>`).join('');
 }
@@ -1697,7 +1713,13 @@ function eliminarEval(id){
 // MODAL: NUEVA EVALUACIÓN
 // ════════════════════════════════════════════════════════════════════════════
 function abrirNuevaEval(){
-  const mats=Object.keys(aps);
+  const mats=materiasQuePuedoCargar(gradoActual);
+  if(!mats.length){
+    alert('No tenés materias asignadas en ' + gradoActual + ', así que no podés cargar '
+        + 'evaluaciones en este grado.\n\nSi esto no es correcto, pedile a Dirección que '
+        + 'revise tus asignaciones.');
+    return;
+  }
   const today=new Date().toISOString().split('T')[0];
   let html=`<div class="modal-overlay" onclick="if(event.target===this)this.remove()">
   <div class="modal" style="max-width:720px"><div class="modal-head"><h3>+ Nueva Evaluación</h3><button class="modal-close" onclick="this.closest('.modal-overlay').remove()">✕</button></div>
@@ -1783,6 +1805,10 @@ function obtenerABSeleccionados(){
 }
 async function crearEval(){
   const mat=document.getElementById('ne_mat').value;
+  if(!puedoEditarMateriaEnGrado(mat, gradoActual)){
+    alert('No podés cargar evaluaciones de ' + mat + ' en ' + gradoActual + '.');
+    return;
+  }
   const fecha=document.getElementById('ne_fecha').value;
   const tipo=document.getElementById('ne_tipo').value;
   const subtipo=document.getElementById('ne_subtipo').value;
@@ -4768,10 +4794,21 @@ function puedoVerGrado(grado){
 // ¿El usuario puede EDITAR (cargar/modificar) notas en esta materia-grado?
 function puedoEditarMateriaEnGrado(materia, grado){
   if(esAdminDirCoord()) return true;
+  // La tabla de asignaciones tiene un tipo 'acceso_total' que la app ya usa en
+  // otras pantallas: acá también vale, por si alguien lo tiene sin un rol de gestión.
+  if(misAsignaciones.some(a => a.tipo_asignacion === 'acceso_total')) return true;
   if(soyPsicopedagoga()) return false;                   // psicopedagoga nunca edita
-  // Titular puede editar en su materia de su grado titular, docente de materia en sus materias
-  const misMats = misMateriasEnGrado(grado);
-  return misMats.includes(materia);
+  // La titular del grado puede cargar cualquier materia de SU grado: muchas veces
+  // sube la evaluación que le pasa la docente de materia (inglés, música, etc.).
+  if(soyTitularDe(grado)) return true;
+  // La docente de materia, sólo las materias que tiene asignadas en ese grado.
+  return misMateriasEnGrado(grado).includes(materia);
+}
+
+// Materias que este usuario puede cargar en un grado. Es la lista que se ofrece
+// en el modal de Nueva Evaluación.
+function materiasQuePuedoCargar(grado){
+  return materiasVisiblesEnGrado(grado).filter(m => puedoEditarMateriaEnGrado(m, grado));
 }
 // ¿Es modo lectura general? (psicopedagoga)
 function esModoLectura(){
@@ -4895,11 +4932,8 @@ function aplicarPermisosUI(){
     }
   }
 
-  // 8. Botón "+ Nueva evaluación" de la cabecera: oculto para psicopedagoga (nunca edita)
-  const btnNuevaEvalCab = document.getElementById('btnNuevaEvalCabecera');
-  if(btnNuevaEvalCab){
-    btnNuevaEvalCab.style.display = esModoLectura() ? 'none' : '';
-  }
+  // 8. Botón "+ Nueva evaluación" de la cabecera.
+  actualizarBotonNuevaEval();
 }
 
 
