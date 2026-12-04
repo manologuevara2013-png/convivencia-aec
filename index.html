@@ -4979,8 +4979,15 @@ async function cargarDatosDesdeSupabase(){
 
   try {
     // 1. ALUMNOS — leer todos los activos del año en curso
+    // Solo los booleanos de inclusión: alcanzan para los chips CUD/DAI/PPI
+    // de badgesInclusion(), que es el único lugar donde se usan.
+    // NO se traen cud_numero, cud_diagnostico, cud_vencimiento, dai_nombre,
+    // dai_institucion, dai_contacto, ppi_fecha, adaptaciones_curriculares ni
+    // observaciones_inclusion: son datos de salud (Ley 25.326). Antes se
+    // descargaban al navegador de cada docente y quedaban legibles desde la
+    // consola, sin que ninguna pantalla los mostrara.
     const alumnosDB = await leerTodo('alumnos',
-      'id, nombre, grado, nivel, activo, tiene_cud, cud_numero, cud_diagnostico, cud_vencimiento, tiene_dai, dai_nombre, dai_institucion, dai_contacto, tiene_ppi, ppi_fecha, adaptaciones_curriculares, observaciones_inclusion',
+      'id, nombre, grado, nivel, activo, tiene_cud, tiene_dai, tiene_ppi',
       { filtro: q => q.eq('activo', true), orden: ['grado','nombre','id'] });
 
     alumnos = (alumnosDB || []).map(a => ({
@@ -4989,18 +4996,9 @@ async function cargarDatosDesdeSupabase(){
       grado: gradoAUI(a.grado),   // "1º grado" → "1°"
       nivel: a.nivel,
       tiene_cud: !!a.tiene_cud,
-      cud_numero: a.cud_numero,
-      cud_diagnostico: a.cud_diagnostico,
-      cud_vencimiento: a.cud_vencimiento,
       tiene_dai: !!a.tiene_dai,
-      dai_nombre: a.dai_nombre,
-      dai_institucion: a.dai_institucion,
-      dai_contacto: a.dai_contacto,
       tiene_ppi: !!a.tiene_ppi,
-      ppi_fecha: a.ppi_fecha,
-      adaptaciones_curriculares: a.adaptaciones_curriculares,
-      observaciones_inclusion: a.observaciones_inclusion,
-      _db: a   // objeto original de Supabase
+      _db: a   // objeto original de Supabase (ya sin los campos de salud)
     }));
 
     // 2. MATERIAS — leer todas las activas del año en curso y armar aps
