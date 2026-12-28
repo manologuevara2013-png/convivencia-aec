@@ -815,11 +815,11 @@ function render(){
     ["personal","Personal docente"],
   ];
   
+  // v2027.2: "Períodos Escolares" y "Cierre de Período" fueron movidos a Panel Dirección
+  //           (fuente de verdad unificada). Convivencia sólo los lee, no los edita.
   // Solo dirección/admin ven estos tabs adicionales
   if (esDireccion) {
     tabs.push(["usuarios","👥 Usuarios"]);
-    tabs.push(["periodos","📅 Períodos Escolares"]);
-    tabs.push(["cierre","🔒 Cierre de Período"]);
     tabs.push(["auditoria","📜 Auditoría"]);
     tabs.push(["respaldo","Respaldo"]);
   }
