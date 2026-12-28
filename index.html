@@ -105,7 +105,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.8"></script>
 <header>
   <div>
-    <div class="eyebrow">Acuerdo Escolar de Convivencia · Nivel Primario · 2026</div>
+    <div class="eyebrow" id="eyebrowConv">Acuerdo Escolar de Convivencia · Nivel Primario</div>
     <h1>Registro de Convivencia</h1>
     <div class="sub">Grilla de llamados de atención → Informe de Normas de Convivencia (GEI · Res. 1949-DGE-22, Anexo II)</div>
   </div>
@@ -129,6 +129,9 @@
     <div class="saved" id="adminMsg"></div>
   </div>
 </header>
+
+<!-- v2027.1: banner de contexto (año lectivo + modo prueba) -->
+<div id="bannerContexto" style="display:none;padding:7px 14px;font-size:12px;font-weight:600;text-align:center;line-height:1.4"></div>
 
 <nav id="tabs"></nav>
 <main id="main"></main>
@@ -237,7 +240,44 @@ const VIRTUDES = [
 
 // ── Estado y persistencia ──
 const KEY = "aec2026_convivencia";
+// v2027.1: anoEscolar se sobrescribe desde config_global en cargarDeSupabase().
+// "2026" queda como fallback de seguridad si no hay conexión a Supabase.
 let D = { alumnos:[], docentes:[], titularidades:[], registros:[], reconocimientos:[], antecedentes:[], overrides:{}, reparadas:{}, periodo:"P1", nivelActivo:"", gradoActivo:"", docenteActivo:"", informeObs:{}, config:{escuela:"Colegio FASTA Juan Pablo II", grado:"", docente:""}, adminLogged:false, anoEscolar:"2026" };
+
+// v2027.1: config global leída desde Supabase (tabla config_global).
+let modoPrueba       = { activo:false, desde:null, hasta:null, ano_prueba:null, motivo:null };
+let anoLectivoActivo = { ano:null, cerrado:false };
+
+// v2027.1: helper igual al de GEI — devuelve el año activo según modo prueba / config_global / calendario.
+function anoEscolarActual(){
+  if(modoPrueba && modoPrueba.activo === true && modoPrueba.ano_prueba) return String(modoPrueba.ano_prueba);
+  if(anoLectivoActivo && anoLectivoActivo.ano) return String(anoLectivoActivo.ano);
+  const h = new Date(), m = h.getMonth() + 1;
+  return String(m <= 2 ? h.getFullYear() - 1 : h.getFullYear());
+}
+function flagPrueba(){ return !!(modoPrueba && modoPrueba.activo === true); }
+function fmtFechaISO(iso){
+  if(!iso) return '';
+  const p = String(iso).split('-');
+  if(p.length < 3) return String(iso);
+  return p[2].slice(0,2) + '/' + p[1] + '/' + p[0];
+}
+function actualizarBannerContexto(){
+  const b = document.getElementById('bannerContexto');
+  if(!b) return;
+  const ano = anoEscolarActual();
+  if(modoPrueba && modoPrueba.activo === true){
+    b.style.display = 'block';
+    b.style.cssText = 'display:block;padding:7px 14px;font-size:12px;font-weight:600;text-align:center;background:#fef3c7;color:#92400e;border-bottom:2px solid #f59e0b';
+    const hasta = modoPrueba.hasta ? (' hasta el ' + fmtFechaISO(modoPrueba.hasta)) : '';
+    b.innerHTML = '🧪 <strong>MODO PRUEBA ACTIVO</strong> · Año lectivo: <strong>' + ano +
+                  '</strong> · Los datos cargados ahora se borrarán al cerrar la prueba' + hasta;
+  } else {
+    b.style.display = 'block';
+    b.style.cssText = 'display:block;padding:7px 14px;font-size:12px;font-weight:600;text-align:center;background:#dcfce7;color:#166534;border-bottom:2px solid #22c55e';
+    b.innerHTML = '📅 Año lectivo activo: <strong>' + ano + '</strong>';
+  }
+}
 
 // ─── SUPABASE CONFIG ───
 const URL_SUPABASE = 'https://navsfrfgyyjxckmincmb.supabase.co';
@@ -329,6 +369,19 @@ async function sincronizarASupabase(){
 async function cargarDeSupabase(){
   if (!sb || !usuarioLog) return;
   try {
+    // v2027.1: 0) config_global primero (modo prueba + año lectivo activo)
+    try {
+      const { data: cfgs } = await sb.from('config_global').select('clave, valor');
+      (cfgs || []).forEach(c => {
+        if(c.clave === 'modo_prueba' && c.valor)       modoPrueba       = Object.assign({activo:false}, c.valor);
+        if(c.clave === 'ano_lectivo_activo' && c.valor) anoLectivoActivo = Object.assign({ano:null,cerrado:false}, c.valor);
+      });
+      // Sincronizar el año seleccionado con el año activo del colegio
+      const anoAct = anoEscolarActual();
+      if(D.anoEscolar !== anoAct) D.anoEscolar = anoAct;
+      actualizarBannerContexto();
+    } catch(e){ console.warn('⚠ No se pudo leer config_global:', e && e.message ? e.message : e); }
+
     // 1) Cargar el JSON app_state (docentes, config, etc.)
     const { data, error } = await sb.from('app_state').select('data').eq('user_id', usuarioLog.id).maybeSingle();
     if (data && data.data) {
@@ -353,7 +406,9 @@ async function cargarDeSupabase(){
 async function cargarRegistrosDeSupabase(){
   if (!sb) return;
   try {
-    const { data, error } = await sb.from('registros').select('*').order('fecha', {ascending: false});
+    // v2027.1: filtrar registros por año activo (ya no trae TODO el histórico)
+    const _anoAct = anoEscolarActual();
+    const { data, error } = await sb.from('registros').select('*').eq('ano_escolar', _anoAct).order('fecha', {ascending: false});
     if (error) throw error;
     if (data) {
       D.registros = data.map(r => ({
@@ -391,7 +446,9 @@ async function cargarRegistrosDeSupabase(){
 async function cargarReconocimientosDeSupabase(){
   if (!sb) return;
   try {
-    const { data, error } = await sb.from('reconocimientos').select('*').order('fecha', {ascending: false});
+    // v2027.1: filtrar reconocimientos por año activo
+    const _anoActRc = anoEscolarActual();
+    const { data, error } = await sb.from('reconocimientos').select('*').eq('ano_escolar', _anoActRc).order('fecha', {ascending: false});
     if (error) throw error;
     if (data) {
       D.reconocimientos = data.map(r => ({
@@ -924,7 +981,8 @@ window.registrarReconocimiento = async () => {
         fecha: formRecon.fecha, fecha_carga: fechaCargaCompleta, es_retroactivo: esRetroactivo,
         periodo: periodoDelHecho, ano_escolar: anoDelHecho,
         docente_id: doc.id, docente_nombre: doc.nombre, docente_rol: doc.rol || "",
-        sin_periodo_automatico: sinPeriodoAuto, observacion_direccion: ""
+        sin_periodo_automatico: sinPeriodoAuto, observacion_direccion: "",
+        es_prueba: flagPrueba()   // v2027.1
       });
       if (error) throw error;
     } catch(e){
@@ -1174,7 +1232,8 @@ window.registrarRapido = async () => {
         periodo: periodoDelHecho, ano_escolar: anoDelHecho,
         obs: rapidoObs.trim(), reparadora: "", firma_libro: gravedadFinal!=="leve",
         docente_id: doc?.id || "", docente_nombre: doc?.nombre || "", docente_rol: doc?.rol || "",
-        sin_periodo_automatico: sinPeriodoAuto, observacion_direccion: ""
+        sin_periodo_automatico: sinPeriodoAuto, observacion_direccion: "",
+        es_prueba: flagPrueba()   // v2027.1
       });
       if (error) throw error;
     } catch(e){
@@ -1892,7 +1951,8 @@ window.registrar = async () => {
         periodo: periodoDelHecho, ano_escolar: anoDelHecho,
         obs: form.obs.trim(), reparadora: form.reparadora.trim(), firma_libro: gravedadFinal!=="leve",
         docente_id: doc?.id || "", docente_nombre: doc?.nombre || "", docente_rol: doc?.rol || "",
-        sin_periodo_automatico: sinPeriodoAuto, observacion_direccion: ""
+        sin_periodo_automatico: sinPeriodoAuto, observacion_direccion: "",
+        es_prueba: flagPrueba()   // v2027.1
       });
       if (error) throw error;
     } catch(e){
@@ -3361,7 +3421,7 @@ async function registrarAuditoria(accion, detalle){
 function mostrarLoginPantalla(){
   document.body.innerHTML = '<div style="max-width:400px;margin:60px auto;padding:30px;background:#fff;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,.15);font-family:Segoe UI,sans-serif">' +
     '<h1 style="color:#1d3a5f;font-size:22px;text-align:center;margin-bottom:8px">Registro de Convivencia</h1>' +
-    '<p style="text-align:center;color:#c9b06a;font-size:13px;margin-bottom:24px">AEC 2026 · Colegio FASTA Juan Pablo II</p>' +
+    '<p style="text-align:center;color:#c9b06a;font-size:13px;margin-bottom:24px">AEC · Colegio FASTA Juan Pablo II</p>' +
     '<label style="display:block;font-size:12px;text-transform:uppercase;color:#5a5346;margin-bottom:4px">Email</label>' +
     '<input id="inEmail" type="email" placeholder="tu-email@ejemplo.com" autocomplete="username" style="width:100%;padding:10px;border:1px solid #b8ae95;border-radius:3px;margin-bottom:12px">' +
     '<label style="display:block;font-size:12px;text-transform:uppercase;color:#5a5346;margin-bottom:4px">Contraseña</label>' +
